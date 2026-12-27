@@ -1,30 +1,19 @@
 # Architecture
 
-## Purpose
+`png-decoder-lite` is a single C++20 library with one public header, `include/trysac/png_decoder_lite/png.hpp`, and one implementation file, `src/png.cpp`.
 
-`png-decoder-lite` is a small, dependency-free C++20 library: PNG decoder without dependencies, with its own inflate, all colour types, interlace and strict limits for hostile files
+## Pipeline
 
-## Shape
+1. `read_chunks` checks the signature and walks the chunks. Each chunk length (at most 2^31-1), its CRC-32 and its four-letter type are validated before the data is used. A state machine enforces the order rules (IHDR first, PLTE and tRNS before IDAT, contiguous IDAT, IEND last).
+2. IHDR is checked against `Limits::max_pixels` and a hard cap of 2^56 pixels before any pixel memory exists.
+3. The IDAT payloads are joined and decoded by `inflate_zlib`: zlib header, the library's own inflate (stored, fixed and dynamic blocks, bounded by the exact size the header implies) and the Adler-32.
+4. `unfilter` reverses the five filters in place, pass by pass (one pass, or the seven Adam7 passes), and `scatter` writes the samples into the image.
+5. `to_rgba8` converts any image to four bytes per pixel using the palette and the tRNS key.
 
-```text
-caller code --> include/trysac/png_decoder_lite/*.hpp (namespace trysac::png_decoder_lite)
-                    |
-                    +-- src/*.cpp: pure functions; no I/O, no global mutable state
-                    +-- anonymous-namespace helpers and private headers under src/ (optional)
-```
+## Safety
 
-- **Public API**: every declaration of the public headers under `include/`. Code in `src/` and in
-  anonymous namespaces may change without a major version.
-- **Errors**: invalid input throws a `std::invalid_argument` subclass of the library (such as
-  `BlankInputError`) documented with `@throws`. The library never prints or exits.
-- **Side effects**: none. If a feature needs I/O, accept a `std::istream&`, a `std::span` or a small
-  interface instead of opening resources, and record the choice in an ADR.
+The decoder throws only `DecodeError` (a `std::runtime_error` with a stable `ErrorCode`). Messages are fixed strings and never copy the input. Output of inflate is capped by a caller limit, the pixel count by `Limits`, and no allocation depends on an unchecked header field.
 
-## Quality contract
+## Tests
 
-`scripts/check.cmake` is the single definition of the gates; `fabrica.json` tells the factory and
-CI how to run it. See [TESTING.md](TESTING.md).
-
-## Decisions
-
-Architecture decisions are recorded in [decisions/](decisions/) as numbered ADRs.
+`tests/support.hpp` holds a small encoder (stored blocks, all filters, Adam7) used by the round-trip property test `encode_decode`, and the `hostile_input` test cuts and mutates a sample file. PngSuite tests are tagged `[conformance]` and run only in CI.
