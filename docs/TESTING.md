@@ -9,8 +9,8 @@ cmake -P scripts/check.cmake            # every gate, as CI and the factory run 
 
 ## Test files
 
-- `tests/text_test.cpp`: colour types and bit depths, `to_rgba8` conversions, the five filters, Adam7 for 1x1 to 9x9 images, inflate (stored, fixed, dynamic and rejected streams), checksums, zlib errors, tRNS and gAMA, limits, chunk handling and structural errors.
-- `tests/text_properties_test.cpp`: the `encode_decode` round-trip property test (random size, colour type, depth, filter and interlace) and the `hostile_input` test (cut at every length, changed bytes, changed header bytes).
+- `tests/png_decode_test.cpp`: colour types and bit depths, `to_rgba8` conversions, the five filters, Adam7 for 1x1 to 9x9 images, inflate (stored, fixed, dynamic and rejected streams), checksums, zlib errors, tRNS and gAMA, limits, chunk handling and structural errors.
+- `tests/png_properties_test.cpp`: the `encode_decode` round-trip property test (random size, colour type, depth, filter and interlace) and the `hostile_input` test (cut at every length, changed bytes, changed header bytes).
 - `tests/pngsuite_conformance_test.cpp`: the `[conformance]` test that decodes PngSuite 2017jul19 files; it skips unless `PNGSUITE_DIR` is set.
 - `tests/support.hpp`: a small encoder (stored blocks, all filters, Adam7) and bit writer used by the tests.
 
