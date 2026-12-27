@@ -44,7 +44,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the threat model and limits.
 
 ## Conformance
 
-Tests tagged `[conformance]` read the public suite PngSuite 2017jul19 by Willem van Schaik. `ci/conformance-setup.sh` downloads it and checks its SHA-256 before unpacking. The suite was not run for this change: no result is claimed. Without `PNGSUITE_DIR` the tests skip with a message. Small hand-written cases always run.
+Tests tagged `[conformance]` read the public suite PngSuite 2017jul19 by Willem van Schaik. `ci/conformance-setup.sh` downloads it and checks its SHA-256 before unpacking. The suite was not run for this change: no result is claimed. The suite is read from `build/conformance/pngsuite`; without it the tests skip with a message. Small hand-written cases always run.
 
 ## How to verify
 

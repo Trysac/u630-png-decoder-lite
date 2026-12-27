@@ -11,7 +11,6 @@
 
 #include "trysac/png_decoder_lite/png.hpp"
 
-// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,readability-math-missing-parentheses,modernize-use-designated-initializers,readability-trailing-comma,bugprone-signed-bitwise)
 namespace support {
 
 namespace png = trysac::png_decoder_lite::png;
@@ -40,9 +39,10 @@ inline std::uint32_t adler32(const Bytes& data) {
 }
 
 inline void put32(Bytes& out, std::uint32_t v) {
-  for (int s = 24; s >= 0; s -= 8) {
-    out.push_back(static_cast<std::uint8_t>((v >> s) & 0xFFU));
-  }
+  out.push_back(static_cast<std::uint8_t>((v >> 24U) & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>((v >> 16U) & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>((v >> 8U) & 0xFFU));
+  out.push_back(static_cast<std::uint8_t>(v & 0xFFU));
 }
 
 inline void append(Bytes& out, const Bytes& more) { out.insert(out.end(), more.begin(), more.end()); }
@@ -90,12 +90,12 @@ class BitWriter {
  public:
   void bits(std::uint32_t value, int count) {
     for (int i = 0; i < count; ++i) {
-      push((value >> i) & 1U);
+      push((value >> static_cast<unsigned>(i)) & 1U);
     }
   }
   void code(std::uint32_t value, int length) {
     for (int i = length - 1; i >= 0; --i) {
-      push((value >> i) & 1U);
+      push((value >> static_cast<unsigned>(i)) & 1U);
     }
   }
   [[nodiscard]] Bytes finish() const { return bytes_; }
@@ -105,11 +105,11 @@ class BitWriter {
     if (used_ == 0) {
       bytes_.push_back(0);
     }
-    bytes_.back() = static_cast<std::uint8_t>(bytes_.back() | (bit << used_));
-    used_ = (used_ + 1) % 8;
+    bytes_.back() = static_cast<std::uint8_t>(static_cast<std::uint32_t>(bytes_.back()) | (bit << used_));
+    used_ = (used_ + 1U) % 8U;
   }
   Bytes bytes_;
-  int used_ = 0;
+  unsigned used_ = 0;
 };
 
 struct Combo {
@@ -118,8 +118,13 @@ struct Combo {
 };
 
 inline const std::vector<Combo>& combos() {
-  static const std::vector<Combo> all{{0, 1}, {0, 2}, {0, 4}, {0, 8}, {0, 16}, {2, 8}, {2, 16}, {3, 1},
-                                      {3, 2}, {3, 4}, {3, 8}, {4, 8}, {4, 16}, {6, 8}, {6, 16}};
+  static const std::vector<Combo> all{
+      {.color_type = 0, .depth = 1},  {.color_type = 0, .depth = 2},  {.color_type = 0, .depth = 4},
+      {.color_type = 0, .depth = 8},  {.color_type = 0, .depth = 16}, {.color_type = 2, .depth = 8},
+      {.color_type = 2, .depth = 16}, {.color_type = 3, .depth = 1},  {.color_type = 3, .depth = 2},
+      {.color_type = 3, .depth = 4},  {.color_type = 3, .depth = 8},  {.color_type = 4, .depth = 8},
+      {.color_type = 4, .depth = 16}, {.color_type = 6, .depth = 8},  {.color_type = 6, .depth = 16},
+  };
   return all;
 }
 
@@ -146,7 +151,7 @@ struct Spec {
 };
 
 inline void fill_samples(std::mt19937& rng, Spec& spec) {
-  const std::size_t n = static_cast<std::size_t>(spec.width) * spec.height * channels_of(spec.color_type);
+  const std::size_t n = (static_cast<std::size_t>(spec.width) * spec.height) * channels_of(spec.color_type);
   std::uniform_int_distribution<unsigned> dist(0, (1U << spec.depth) - 1U);
   spec.samples.clear();
   for (std::size_t i = 0; i < n; ++i) {
@@ -174,10 +179,13 @@ inline Bytes pack_row(const std::vector<std::uint16_t>& row, unsigned depth) {
     }
     return out;
   }
-  out.assign((row.size() * depth + 7U) / 8U, 0);
+  out.assign(((row.size() * depth) + 7U) / 8U, 0);
   for (std::size_t i = 0; i < row.size(); ++i) {
     const std::size_t bit = i * depth;
-    out[bit / 8U] = static_cast<std::uint8_t>(out[bit / 8U] | (row[i] << (8U - depth - bit % 8U)));
+    const std::size_t byte = bit / 8U;
+    const auto value = static_cast<unsigned>(row.at(i));
+    const unsigned shift = 8U - depth - static_cast<unsigned>(bit % 8U);
+    out.at(byte) = static_cast<std::uint8_t>(static_cast<unsigned>(out.at(byte)) | (value << shift));
   }
   return out;
 }
@@ -198,10 +206,10 @@ inline Bytes filter_rows(const std::vector<Bytes>& rows, std::size_t bpp, int mo
   for (std::size_t r = 0; r < rows.size(); ++r) {
     const int type = mode >= 0 ? mode : static_cast<int>(r % 5);
     out.push_back(static_cast<std::uint8_t>(type));
-    for (std::size_t i = 0; i < rows[r].size(); ++i) {
-      const int a = i >= bpp ? rows[r][i - bpp] : 0;
-      const int b = r > 0 ? rows[r - 1][i] : 0;
-      const int c = (r > 0 && i >= bpp) ? rows[r - 1][i - bpp] : 0;
+    for (std::size_t i = 0; i < rows.at(r).size(); ++i) {
+      const int a = i >= bpp ? static_cast<int>(rows.at(r).at(i - bpp)) : 0;
+      const int b = r > 0 ? static_cast<int>(rows.at(r - 1).at(i)) : 0;
+      const int c = (r > 0 && i >= bpp) ? static_cast<int>(rows.at(r - 1).at(i - bpp)) : 0;
       int predictor = 0;
       if (type == 1) {
         predictor = a;
@@ -212,7 +220,8 @@ inline Bytes filter_rows(const std::vector<Bytes>& rows, std::size_t bpp, int mo
       } else if (type == 4) {
         predictor = paeth_predictor(a, b, c);
       }
-      out.push_back(static_cast<std::uint8_t>((rows[r][i] - predictor) & 0xFF));
+      const int raw = static_cast<int>(rows.at(r).at(i));
+      out.push_back(static_cast<std::uint8_t>(raw - predictor));
     }
   }
   return out;
@@ -228,9 +237,14 @@ struct PassGeometry {
 inline Bytes encode_scanlines(const Spec& s, int mode) {
   const unsigned channels = channels_of(s.color_type);
   const std::size_t bpp = std::max<std::size_t>(1, channels * s.depth / 8U);
-  std::vector<PassGeometry> passes{{0, 0, 1, 1}};
+  std::vector<PassGeometry> passes{{.x0 = 0, .y0 = 0, .dx = 1, .dy = 1}};
   if (s.interlace) {
-    passes = {{0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4}, {0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}};
+    passes = {
+        {.x0 = 0, .y0 = 0, .dx = 8, .dy = 8}, {.x0 = 4, .y0 = 0, .dx = 8, .dy = 8},
+        {.x0 = 0, .y0 = 4, .dx = 4, .dy = 8}, {.x0 = 2, .y0 = 0, .dx = 4, .dy = 4},
+        {.x0 = 0, .y0 = 2, .dx = 2, .dy = 4}, {.x0 = 1, .y0 = 0, .dx = 2, .dy = 2},
+        {.x0 = 0, .y0 = 1, .dx = 1, .dy = 2},
+    };
   }
   Bytes out;
   for (const PassGeometry& p : passes) {
@@ -244,9 +258,9 @@ inline Bytes encode_scanlines(const Spec& s, int mode) {
       std::vector<std::uint16_t> row;
       for (std::size_t c = 0; c < pw; ++c) {
         for (std::size_t k = 0; k < channels; ++k) {
-          const std::size_t y = p.y0 + r * p.dy;
-          const std::size_t x = p.x0 + c * p.dx;
-          row.push_back(s.samples[(y * s.width + x) * channels + k]);
+          const std::size_t y = p.y0 + (r * p.dy);
+          const std::size_t x = p.x0 + (c * p.dx);
+          row.push_back(s.samples.at((((y * s.width) + x) * channels) + k));
         }
       }
       rows.push_back(pack_row(row, s.depth));
@@ -337,4 +351,3 @@ inline png::ErrorCode inflate_error(const Bytes& in, std::size_t limit = 1U << 2
 }
 
 }  // namespace support
-// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,readability-math-missing-parentheses,modernize-use-designated-initializers,readability-trailing-comma,bugprone-signed-bitwise)
