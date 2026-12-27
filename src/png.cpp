@@ -11,7 +11,6 @@
 #include <utility>
 #include <vector>
 
-// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-bounds-constant-array-index,readability-math-missing-parentheses,modernize-use-designated-initializers,readability-trailing-comma,bugprone-signed-bitwise,readability-avoid-nested-conditional-operator,bugprone-misplaced-widening-cast,readability-simplify-boolean-expr,modernize-use-auto)
 namespace trysac::png_decoder_lite::png {
 
 std::string_view to_string(ErrorCode code) noexcept {
@@ -58,13 +57,26 @@ constexpr std::array<std::uint8_t, 8> kSignature{0x89, 'P', 'N', 'G', '\r', '\n'
 
 std::uint8_t octet(std::byte b) { return std::to_integer<std::uint8_t>(b); }
 
+// Bounds-checked read of one input byte; a read past the end is reported as truncated input.
+std::byte byte_at(std::span<const std::byte> d, std::size_t off) {
+  if (off >= d.size()) {
+    fail(ErrorCode::truncated, "read past the end of the input");
+  }
+  return d.subspan(off).front();
+}
+
 unsigned read16(std::span<const std::byte> d, std::size_t off) {
-  return (static_cast<unsigned>(octet(d[off])) << 8U) | static_cast<unsigned>(octet(d[off + 1]));
+  const auto hi = static_cast<unsigned>(octet(byte_at(d, off)));
+  const auto lo = static_cast<unsigned>(octet(byte_at(d, off + 1)));
+  return (hi << 8U) | lo;
 }
 
 std::uint32_t read32(std::span<const std::byte> d, std::size_t off) {
-  return (static_cast<std::uint32_t>(octet(d[off])) << 24U) | (static_cast<std::uint32_t>(octet(d[off + 1])) << 16U) |
-         (static_cast<std::uint32_t>(octet(d[off + 2])) << 8U) | static_cast<std::uint32_t>(octet(d[off + 3]));
+  const auto b0 = static_cast<std::uint32_t>(octet(byte_at(d, off)));
+  const auto b1 = static_cast<std::uint32_t>(octet(byte_at(d, off + 1)));
+  const auto b2 = static_cast<std::uint32_t>(octet(byte_at(d, off + 2)));
+  const auto b3 = static_cast<std::uint32_t>(octet(byte_at(d, off + 3)));
+  return (b0 << 24U) | (b1 << 16U) | (b2 << 8U) | b3;
 }
 
 constexpr std::array<std::uint32_t, 256> make_crc_table() {
@@ -74,7 +86,7 @@ constexpr std::array<std::uint32_t, 256> make_crc_table() {
     for (int k = 0; k < 8; ++k) {
       c = (c & 1U) != 0U ? (0xEDB88320U ^ (c >> 1U)) : (c >> 1U);
     }
-    table[n] = c;
+    table.at(n) = c;
   }
   return table;
 }
@@ -84,7 +96,7 @@ constexpr auto kCrcTable = make_crc_table();
 std::uint32_t crc32(std::span<const std::byte> data) {
   std::uint32_t c = 0xFFFFFFFFU;
   for (const std::byte b : data) {
-    c = kCrcTable[(c ^ octet(b)) & 0xFFU] ^ (c >> 8U);
+    c = kCrcTable.at((c ^ octet(b)) & 0xFFU) ^ (c >> 8U);
   }
   return c ^ 0xFFFFFFFFU;
 }
@@ -101,15 +113,19 @@ std::uint32_t adler32(const std::vector<std::uint8_t>& data) {
 
 // ---------------------------------------------------------------- inflate
 
-constexpr std::array<std::uint16_t, 29> kLenBase{3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
-                                                 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
-constexpr std::array<std::uint8_t, 29> kLenExtra{0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
-                                                 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
-constexpr std::array<std::uint16_t, 30> kDistBase{1,    2,    3,    4,    5,    7,    9,    13,    17,    25,
-                                                  33,   49,   65,   97,   129,  193,  257,  385,   513,   769,
-                                                  1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
-constexpr std::array<std::uint8_t, 30> kDistExtra{0, 0, 0, 0, 1, 1, 2, 2,  3,  3,  4,  4,  5,  5,  6,
-                                                  6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+constexpr std::array<std::uint16_t, 29> kLenBase{
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+};
+constexpr std::array<std::uint8_t, 29> kLenExtra{
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+};
+constexpr std::array<std::uint16_t, 30> kDistBase{
+    1,   2,   3,   4,   5,   7,    9,    13,   17,   25,   33,   49,   65,    97,    129,
+    193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+};
+constexpr std::array<std::uint8_t, 30> kDistExtra{
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+};
 constexpr std::array<std::uint8_t, 19> kClOrder{16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
 
 class BitReader {
@@ -118,10 +134,8 @@ class BitReader {
 
   std::uint32_t bits(unsigned n) {
     while (count_ < n) {
-      if (pos_ >= data_.size()) {
-        fail(ErrorCode::truncated, "deflate data ends early");
-      }
-      buffer_ |= static_cast<std::uint32_t>(octet(data_[pos_])) << count_;
+      const auto next = static_cast<std::uint32_t>(octet(byte_at(data_, pos_)));
+      buffer_ |= next << count_;
       ++pos_;
       count_ += 8;
     }
@@ -137,10 +151,7 @@ class BitReader {
   }
 
   unsigned byte() {
-    if (pos_ >= data_.size()) {
-      fail(ErrorCode::truncated, "deflate data ends early");
-    }
-    const unsigned v = octet(data_[pos_]);
+    const unsigned v = octet(byte_at(data_, pos_));
     ++pos_;
     return v;
   }
@@ -177,28 +188,29 @@ struct Inflated {
 Huffman build(std::span<const std::uint8_t> lengths) {
   Huffman h;
   for (const std::uint8_t len : lengths) {
-    ++h.count[len];
+    ++h.count.at(len);
   }
   int left = 1;
   unsigned used = 0;
   for (std::size_t len = 1; len < 16; ++len) {
-    left = (left << 1) - static_cast<int>(h.count[len]);
+    left = (left * 2) - static_cast<int>(h.count.at(len));
     if (left < 0) {
       fail(ErrorCode::bad_data, "over-subscribed Huffman code");
     }
-    used += h.count[len];
+    used += h.count.at(len);
   }
   if (left > 0 && used > 1) {
     fail(ErrorCode::bad_data, "incomplete Huffman code");
   }
   std::array<std::uint16_t, 16> offsets{};
   for (std::size_t len = 1; len < 15; ++len) {
-    offsets[len + 1] = static_cast<std::uint16_t>(offsets[len] + h.count[len]);
+    offsets.at(len + 1) = static_cast<std::uint16_t>(offsets.at(len) + h.count.at(len));
   }
   for (std::size_t s = 0; s < lengths.size(); ++s) {
-    if (lengths[s] != 0) {
-      h.symbol[offsets[lengths[s]]] = static_cast<std::uint16_t>(s);
-      ++offsets[lengths[s]];
+    const std::uint8_t len = lengths.subspan(s).front();
+    if (len != 0) {
+      h.symbol.at(offsets.at(len)) = static_cast<std::uint16_t>(s);
+      ++offsets.at(len);
     }
   }
   return h;
@@ -209,28 +221,45 @@ int decode_symbol(BitReader& br, const Huffman& h) {
   int first = 0;
   int index = 0;
   for (std::size_t len = 1; len < 16; ++len) {
-    code |= static_cast<int>(br.bits(1));
-    const int count = h.count[len];
+    code += static_cast<int>(br.bits(1));
+    const int count = h.count.at(len);
     if (code - count < first) {
-      return h.symbol[static_cast<std::size_t>(index + (code - first))];
+      const int position = index + (code - first);
+      return h.symbol.at(static_cast<std::size_t>(position));
     }
     index += count;
     first += count;
-    first <<= 1;
-    code <<= 1;
+    first *= 2;
+    code *= 2;
   }
   fail(ErrorCode::bad_data, "invalid Huffman code");
+}
+
+std::uint8_t fixed_literal_length(std::size_t i) {
+  if (i < 144) {
+    return 8;
+  }
+  if (i < 256) {
+    return 9;
+  }
+  if (i < 280) {
+    return 7;
+  }
+  return 8;
 }
 
 const Tables& fixed_tables() {
   static const Tables tables = [] {
     std::array<std::uint8_t, 288> lit{};
     for (std::size_t i = 0; i < lit.size(); ++i) {
-      lit[i] = i < 144 ? 8 : (i < 256 ? 9 : (i < 280 ? 7 : 8));
+      lit.at(i) = fixed_literal_length(i);
     }
     std::array<std::uint8_t, 32> dist{};
     dist.fill(5);
-    return Tables{build(lit), build(dist)};
+    return Tables{
+        .literal = build(lit),
+        .distance = build(dist),
+    };
   }();
   return tables;
 }
@@ -274,13 +303,13 @@ void inflate_codes(BitReader& br, Output& out, const Tables& tables) {
       fail(ErrorCode::bad_data, "invalid length symbol");
     }
     const auto s = static_cast<std::size_t>(sym);
-    const std::size_t length = kLenBase[s] + br.bits(kLenExtra[s]);
+    const std::size_t length = kLenBase.at(s) + br.bits(kLenExtra.at(s));
     const int dsym = decode_symbol(br, tables.distance);
     if (dsym >= 30) {
       fail(ErrorCode::bad_data, "invalid distance symbol");
     }
     const auto d = static_cast<std::size_t>(dsym);
-    const std::size_t distance = kDistBase[d] + br.bits(kDistExtra[d]);
+    const std::size_t distance = kDistBase.at(d) + br.bits(kDistExtra.at(d));
     if (distance > out.data.size()) {
       fail(ErrorCode::bad_distance, "distance points before the start of the output");
     }
@@ -289,7 +318,7 @@ void inflate_codes(BitReader& br, Output& out, const Tables& tables) {
     }
     const std::size_t from = out.data.size() - distance;
     for (std::size_t i = 0; i < length; ++i) {
-      const std::uint8_t v = out.data[from + i];
+      const std::uint8_t v = out.data.at(from + i);
       out.data.push_back(v);
     }
   }
@@ -304,7 +333,7 @@ Tables read_dynamic_tables(BitReader& br) {
   }
   std::array<std::uint8_t, 19> cl{};
   for (std::size_t i = 0; i < ncode; ++i) {
-    cl[kClOrder[i]] = static_cast<std::uint8_t>(br.bits(3));
+    cl.at(kClOrder.at(i)) = static_cast<std::uint8_t>(br.bits(3));
   }
   const Huffman clh = build(cl);
   std::array<std::uint8_t, 320> lengths{};
@@ -313,7 +342,7 @@ Tables read_dynamic_tables(BitReader& br) {
   while (idx < total) {
     const int sym = decode_symbol(br, clh);
     if (sym < 16) {
-      lengths[idx] = static_cast<std::uint8_t>(sym);
+      lengths.at(idx) = static_cast<std::uint8_t>(sym);
       ++idx;
       continue;
     }
@@ -323,7 +352,7 @@ Tables read_dynamic_tables(BitReader& br) {
       if (idx == 0) {
         fail(ErrorCode::bad_data, "repeat with no previous length");
       }
-      value = lengths[idx - 1];
+      value = lengths.at(idx - 1);
       repeat = 3U + br.bits(2);
     } else if (sym == 17) {
       repeat = 3U + br.bits(3);
@@ -334,15 +363,18 @@ Tables read_dynamic_tables(BitReader& br) {
       fail(ErrorCode::bad_data, "code length repeat overflows");
     }
     for (std::size_t r = 0; r < repeat; ++r) {
-      lengths[idx] = value;
+      lengths.at(idx) = value;
       ++idx;
     }
   }
-  if (lengths[256] == 0) {
+  if (lengths.at(256) == 0) {
     fail(ErrorCode::bad_data, "no end-of-block code");
   }
   const std::span<const std::uint8_t> all(lengths);
-  return Tables{build(all.first(nlen)), build(all.subspan(nlen, ndist))};
+  return Tables{
+      .literal = build(all.first(nlen)),
+      .distance = build(all.subspan(nlen, ndist)),
+  };
 }
 
 Inflated run_inflate(std::span<const std::byte> data, std::size_t limit) {
@@ -366,24 +398,28 @@ Inflated run_inflate(std::span<const std::byte> data, std::size_t limit) {
         fail(ErrorCode::bad_data, "invalid block type");
     }
   }
-  return Inflated{std::move(out.data), br.position()};
+  return Inflated{
+      .data = std::move(out.data),
+      .consumed = br.position(),
+  };
 }
 
 std::vector<std::uint8_t> inflate_zlib(const std::vector<std::byte>& z, std::size_t expected) {
   if (z.size() < 6) {
     fail(ErrorCode::truncated, "zlib stream too short");
   }
-  const unsigned cmf = octet(z[0]);
-  const unsigned flg = octet(z[1]);
-  if ((cmf & 0x0FU) != 8U || (cmf >> 4U) > 7U || ((cmf << 8U) | flg) % 31U != 0U || (flg & 0x20U) != 0U) {
+  const std::span<const std::byte> zs(z);
+  const auto cmf = static_cast<unsigned>(octet(byte_at(zs, 0)));
+  const auto flg = static_cast<unsigned>(octet(byte_at(zs, 1)));
+  if ((cmf & 0x0FU) != 8U || (cmf >> 4U) > 7U || (((cmf << 8U) | flg) % 31U) != 0U || (flg & 0x20U) != 0U) {
     fail(ErrorCode::bad_data, "invalid zlib header");
   }
-  Inflated r = run_inflate(std::span<const std::byte>(z).subspan(2), expected);
+  Inflated r = run_inflate(zs.subspan(2), expected);
   const std::size_t at = 2 + r.consumed;
   if (z.size() - at < 4) {
     fail(ErrorCode::truncated, "missing Adler-32");
   }
-  if (adler32(r.data) != read32(z, at)) {
+  if (adler32(r.data) != read32(zs, at)) {
     fail(ErrorCode::bad_checksum, "Adler-32 mismatch");
   }
   if (r.data.size() != expected) {
@@ -411,8 +447,21 @@ struct Pass {
 };
 
 constexpr std::array<Pass, 7> kAdam7{
-    {{0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4}, {0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}}};
-constexpr std::array<Pass, 1> kSingle{{{0, 0, 1, 1}}};
+    {
+        {.x0 = 0, .y0 = 0, .dx = 8, .dy = 8},
+        {.x0 = 4, .y0 = 0, .dx = 8, .dy = 8},
+        {.x0 = 0, .y0 = 4, .dx = 4, .dy = 8},
+        {.x0 = 2, .y0 = 0, .dx = 4, .dy = 4},
+        {.x0 = 0, .y0 = 2, .dx = 2, .dy = 4},
+        {.x0 = 1, .y0 = 0, .dx = 2, .dy = 2},
+        {.x0 = 0, .y0 = 1, .dx = 1, .dy = 2},
+    },
+};
+constexpr std::array<Pass, 1> kSingle{
+    {
+        {.x0 = 0, .y0 = 0, .dx = 1, .dy = 1},
+    },
+};
 
 unsigned channels_for(unsigned color_type) {
   switch (color_type) {
@@ -455,7 +504,7 @@ std::size_t pass_height(const Header& h, const Pass& p) {
   return h.height > p.y0 ? static_cast<std::size_t>((h.height - p.y0 + p.dy - 1U) / p.dy) : 0U;
 }
 
-std::size_t row_bytes(std::size_t pass_w, const Header& h) { return (pass_w * h.channels * h.depth + 7U) / 8U; }
+std::size_t row_bytes(std::size_t pass_w, const Header& h) { return (((pass_w * h.channels) * h.depth) + 7U) / 8U; }
 
 std::uint64_t expected_raw_size(const Header& h) {
   std::uint64_t total = 0;
@@ -473,12 +522,12 @@ Header parse_header(std::span<const std::byte> d, const Limits& limits) {
   Header h;
   h.width = read32(d, 0);
   h.height = read32(d, 4);
-  h.depth = octet(d[8]);
-  h.color_type = octet(d[9]);
-  if (octet(d[10]) != 0 || octet(d[11]) != 0 || octet(d[12]) > 1) {
+  h.depth = octet(byte_at(d, 8));
+  h.color_type = octet(byte_at(d, 9));
+  if (octet(byte_at(d, 10)) != 0 || octet(byte_at(d, 11)) != 0 || octet(byte_at(d, 12)) > 1) {
     fail(ErrorCode::bad_header, "unsupported compression, filter or interlace method");
   }
-  h.interlaced = octet(d[12]) == 1;
+  h.interlaced = octet(byte_at(d, 12)) == 1;
   h.channels = channels_for(h.color_type);
   if (h.channels == 0 || !depth_allowed(h.color_type, h.depth)) {
     fail(ErrorCode::bad_header, "invalid colour type or bit depth");
@@ -535,7 +584,12 @@ void on_plte(Parsed& p, State& s, std::span<const std::byte> data) {
     fail(ErrorCode::bad_chunk, "bad PLTE size");
   }
   for (std::size_t i = 0; i < data.size(); i += 3) {
-    p.image.palette.push_back(std::array<std::uint8_t, 4>{octet(data[i]), octet(data[i + 1]), octet(data[i + 2]), 255});
+    p.image.palette.push_back(std::array<std::uint8_t, 4>{
+        octet(byte_at(data, i)),
+        octet(byte_at(data, i + 1)),
+        octet(byte_at(data, i + 2)),
+        255,
+    });
   }
   s.plte = true;
 }
@@ -550,12 +604,14 @@ void on_trns(Parsed& p, State& s, std::span<const std::byte> data) {
     p.image.transparent_key =
         std::array<std::uint16_t, 3>{static_cast<std::uint16_t>(mask_sample(read16(data, 0), h)), 0, 0};
   } else if (h.color_type == 2 && n == 6) {
-    p.image.transparent_key = std::array<std::uint16_t, 3>{static_cast<std::uint16_t>(mask_sample(read16(data, 0), h)),
-                                                           static_cast<std::uint16_t>(mask_sample(read16(data, 2), h)),
-                                                           static_cast<std::uint16_t>(mask_sample(read16(data, 4), h))};
+    p.image.transparent_key = std::array<std::uint16_t, 3>{
+        static_cast<std::uint16_t>(mask_sample(read16(data, 0), h)),
+        static_cast<std::uint16_t>(mask_sample(read16(data, 2), h)),
+        static_cast<std::uint16_t>(mask_sample(read16(data, 4), h)),
+    };
   } else if (h.color_type == 3 && s.plte && n <= p.image.palette.size()) {
     for (std::size_t i = 0; i < n; ++i) {
-      p.image.palette[i][3] = octet(data[i]);
+      p.image.palette.at(i).at(3) = octet(byte_at(data, i));
     }
   } else {
     fail(ErrorCode::bad_chunk, "bad tRNS");
@@ -607,7 +663,7 @@ void dispatch(Parsed& p, State& s, const Chunk& chunk, const Limits& limits) {
     on_idat(p, s, chunk.data);
   } else if (chunk.type == "IEND") {
     on_iend(s, chunk.data);
-  } else if (chunk.type[0] >= 'A' && chunk.type[0] <= 'Z') {
+  } else if (chunk.type.front() >= 'A' && chunk.type.front() <= 'Z') {
     fail(ErrorCode::unknown_critical_chunk, "unknown critical chunk");
   }
 }
@@ -616,7 +672,7 @@ std::string read_type(std::span<const std::byte> bytes) {
   std::string type;
   for (const std::byte b : bytes) {
     const auto c = static_cast<char>(octet(b));
-    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) {
+    if ((c < 'A' || c > 'Z') && (c < 'a' || c > 'z')) {
       fail(ErrorCode::bad_chunk, "invalid chunk type");
     }
     type.push_back(c);
@@ -627,7 +683,7 @@ std::string read_type(std::span<const std::byte> bytes) {
 Parsed read_chunks(std::span<const std::byte> bytes, const Limits& limits) {
   const std::size_t prefix = std::min(bytes.size(), kSignature.size());
   for (std::size_t i = 0; i < prefix; ++i) {
-    if (octet(bytes[i]) != kSignature[i]) {
+    if (octet(byte_at(bytes, i)) != kSignature.at(i)) {
       fail(ErrorCode::bad_signature, "not a PNG signature");
     }
   }
@@ -652,7 +708,10 @@ Parsed read_chunks(std::span<const std::byte> bytes, const Limits& limits) {
     if (crc32(bytes.subspan(pos + 4, length + 4)) != read32(bytes, pos + 8 + length)) {
       fail(ErrorCode::bad_crc, "chunk CRC mismatch");
     }
-    const Chunk chunk{read_type(bytes.subspan(pos + 4, 4)), bytes.subspan(pos + 8, length)};
+    const Chunk chunk{
+        .type = read_type(bytes.subspan(pos + 4, 4)),
+        .data = bytes.subspan(pos + 8, length),
+    };
     dispatch(parsed, state, chunk, limits);
     pos += length + 12;
   }
@@ -686,8 +745,8 @@ int paeth(const Neighbours& n) {
 void unfilter(std::vector<std::uint8_t>& raw, const Rows& rows) {
   const std::size_t stride = rows.row_bytes + 1;
   for (std::size_t r = 0; r < rows.count; ++r) {
-    const std::size_t base = rows.offset + r * stride;
-    const unsigned type = raw[base];
+    const std::size_t base = rows.offset + (r * stride);
+    const unsigned type = raw.at(base);
     if (type > 4) {
       fail(ErrorCode::bad_filter, "unknown filter type");
     }
@@ -698,18 +757,18 @@ void unfilter(std::vector<std::uint8_t>& raw, const Rows& rows) {
     for (std::size_t i = 0; i < rows.row_bytes; ++i) {
       const bool has_left = i >= rows.bpp;
       const bool has_up = r > 0;
-      const int a = has_left ? raw[cur + i - rows.bpp] : 0;
-      const int b = has_up ? raw[cur + i - stride] : 0;
-      const int c = (has_left && has_up) ? raw[cur + i - stride - rows.bpp] : 0;
+      const int a = has_left ? raw.at(cur + i - rows.bpp) : 0;
+      const int b = has_up ? raw.at(cur + i - stride) : 0;
+      const int c = (has_left && has_up) ? raw.at(cur + i - stride - rows.bpp) : 0;
       int predictor = a;
       if (type == 2) {
         predictor = b;
       } else if (type == 3) {
         predictor = (a + b) / 2;
       } else if (type == 4) {
-        predictor = paeth(Neighbours{a, b, c});
+        predictor = paeth(Neighbours{.a = a, .b = b, .c = c});
       }
-      raw[cur + i] = static_cast<std::uint8_t>((raw[cur + i] + predictor) & 0xFF);
+      raw.at(cur + i) = static_cast<std::uint8_t>((raw.at(cur + i) + predictor) % 256);
     }
   }
 }
@@ -725,29 +784,31 @@ struct Layout {
 void scatter(const Header& h, const Layout& l, const std::vector<std::uint8_t>& raw, Image& image) {
   const unsigned mask = (1U << h.depth) - 1U;
   for (std::size_t r = 0; r < l.height; ++r) {
-    const std::size_t row = l.offset + r * (l.row_bytes + 1) + 1;
-    const std::size_t y = l.pass.y0 + r * l.pass.dy;
+    const std::size_t row = l.offset + (r * (l.row_bytes + 1)) + 1;
+    const std::size_t y = l.pass.y0 + (r * l.pass.dy);
     for (std::size_t c = 0; c < l.width; ++c) {
-      const std::size_t x = l.pass.x0 + c * l.pass.dx;
+      const std::size_t x = l.pass.x0 + (c * l.pass.dx);
       for (std::size_t k = 0; k < h.channels; ++k) {
-        const std::size_t index = c * h.channels + k;
+        const std::size_t index = (c * h.channels) + k;
         unsigned value = 0;
         if (h.depth == 16) {
-          value = (static_cast<unsigned>(raw[row + 2 * index]) << 8U) | raw[row + 2 * index + 1];
+          const auto hi = static_cast<unsigned>(raw.at(row + (2 * index)));
+          const auto lo = static_cast<unsigned>(raw.at(row + (2 * index) + 1));
+          value = (hi << 8U) | lo;
         } else {
           const std::size_t bit = index * h.depth;
-          const unsigned shift = static_cast<unsigned>(8U - h.depth - bit % 8U);
-          value = (static_cast<unsigned>(raw[row + bit / 8U]) >> shift) & mask;
+          const auto shift = static_cast<unsigned>(8U - h.depth - (bit % 8U));
+          value = (static_cast<unsigned>(raw.at(row + (bit / 8U))) >> shift) & mask;
         }
         if (h.color_type == 3 && value >= image.palette.size()) {
           fail(ErrorCode::bad_data, "palette index out of range");
         }
-        const std::size_t target = (y * h.width + x) * h.channels + k;
+        const std::size_t target = (((y * h.width) + x) * h.channels) + k;
         if (h.depth == 16) {
-          image.pixels[2 * target] = static_cast<std::uint8_t>(value >> 8U);
-          image.pixels[2 * target + 1] = static_cast<std::uint8_t>(value & 0xFFU);
+          image.pixels.at(2 * target) = static_cast<std::uint8_t>(value >> 8U);
+          image.pixels.at((2 * target) + 1) = static_cast<std::uint8_t>(value & 0xFFU);
         } else {
-          image.pixels[target] = static_cast<std::uint8_t>(value);
+          image.pixels.at(target) = static_cast<std::uint8_t>(value);
         }
       }
     }
@@ -766,17 +827,32 @@ void reconstruct(const Header& h, std::vector<std::uint8_t>& raw, Image& image) 
       continue;
     }
     const std::size_t rb = row_bytes(pw, h);
-    unfilter(raw, Rows{offset, ph, rb, bpp});
-    scatter(h, Layout{pass, offset, pw, ph, rb}, raw, image);
+    unfilter(raw, Rows{
+                      .offset = offset,
+                      .count = ph,
+                      .row_bytes = rb,
+                      .bpp = bpp,
+                  });
+    scatter(h,
+            Layout{
+                .pass = pass,
+                .offset = offset,
+                .width = pw,
+                .height = ph,
+                .row_bytes = rb,
+            },
+            raw, image);
     offset += ph * (rb + 1);
   }
 }
 
 unsigned sample_at(const Image& im, std::size_t idx) {
   if (im.bit_depth == 16) {
-    return (static_cast<unsigned>(im.pixels[2 * idx]) << 8U) | im.pixels[2 * idx + 1];
+    const auto hi = static_cast<unsigned>(im.pixels.at(2 * idx));
+    const auto lo = static_cast<unsigned>(im.pixels.at((2 * idx) + 1));
+    return (hi << 8U) | lo;
   }
-  return im.pixels[idx];
+  return im.pixels.at(idx);
 }
 
 std::uint8_t scale8(const Image& im, unsigned v) {
@@ -786,7 +862,7 @@ std::uint8_t scale8(const Image& im, unsigned v) {
   if (im.bit_depth == 8) {
     return static_cast<std::uint8_t>(v);
   }
-  return static_cast<std::uint8_t>(v * 255U / ((1U << im.bit_depth) - 1U));
+  return static_cast<std::uint8_t>((v * 255U) / ((1U << im.bit_depth) - 1U));
 }
 
 bool key_matches(const Image& im, std::size_t pixel) {
@@ -795,10 +871,10 @@ bool key_matches(const Image& im, std::size_t pixel) {
   }
   const auto& key = *im.transparent_key;
   if (im.color_type == 0) {
-    return sample_at(im, pixel) == key[0];
+    return sample_at(im, pixel) == key.at(0);
   }
-  return sample_at(im, 3 * pixel) == key[0] && sample_at(im, 3 * pixel + 1) == key[1] &&
-         sample_at(im, 3 * pixel + 2) == key[2];
+  return sample_at(im, 3 * pixel) == key.at(0) && sample_at(im, (3 * pixel) + 1) == key.at(1) &&
+         sample_at(im, (3 * pixel) + 2) == key.at(2);
 }
 
 }  // namespace
@@ -827,7 +903,7 @@ std::vector<std::uint8_t> to_rgba8(const Image& image) {
   const std::size_t pixels = std::size_t{image.width} * image.height;
   const std::size_t per_sample = image.bit_depth == 16 ? 2 : 1;
   if (channels == 0 || channels != image.channels || !depth_allowed(image.color_type, image.bit_depth) ||
-      image.pixels.size() != pixels * channels * per_sample) {
+      image.pixels.size() != (pixels * channels * per_sample)) {
     fail(ErrorCode::bad_data, "inconsistent image");
   }
   std::vector<std::uint8_t> out;
@@ -844,8 +920,8 @@ std::vector<std::uint8_t> to_rgba8(const Image& image) {
         break;
       case 2:
         red = scale8(image, sample_at(image, 3 * i));
-        green = scale8(image, sample_at(image, 3 * i + 1));
-        blue = scale8(image, sample_at(image, 3 * i + 2));
+        green = scale8(image, sample_at(image, (3 * i) + 1));
+        blue = scale8(image, sample_at(image, (3 * i) + 2));
         alpha = key_matches(image, i) ? 0 : 255;
         break;
       case 3: {
@@ -853,21 +929,22 @@ std::vector<std::uint8_t> to_rgba8(const Image& image) {
         if (index >= image.palette.size()) {
           fail(ErrorCode::bad_data, "palette index out of range");
         }
-        red = image.palette[index][0];
-        green = image.palette[index][1];
-        blue = image.palette[index][2];
-        alpha = image.palette[index][3];
+        const auto& entry = image.palette.at(index);
+        red = entry.at(0);
+        green = entry.at(1);
+        blue = entry.at(2);
+        alpha = entry.at(3);
         break;
       }
       case 4:
         red = green = blue = scale8(image, sample_at(image, 2 * i));
-        alpha = scale8(image, sample_at(image, 2 * i + 1));
+        alpha = scale8(image, sample_at(image, (2 * i) + 1));
         break;
       default:
         red = scale8(image, sample_at(image, 4 * i));
-        green = scale8(image, sample_at(image, 4 * i + 1));
-        blue = scale8(image, sample_at(image, 4 * i + 2));
-        alpha = scale8(image, sample_at(image, 4 * i + 3));
+        green = scale8(image, sample_at(image, (4 * i) + 1));
+        blue = scale8(image, sample_at(image, (4 * i) + 2));
+        alpha = scale8(image, sample_at(image, (4 * i) + 3));
         break;
     }
     out.push_back(red);
@@ -879,4 +956,3 @@ std::vector<std::uint8_t> to_rgba8(const Image& image) {
 }
 
 }  // namespace trysac::png_decoder_lite::png
-// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-bounds-constant-array-index,readability-math-missing-parentheses,modernize-use-designated-initializers,readability-trailing-comma,bugprone-signed-bitwise,readability-avoid-nested-conditional-operator,bugprone-misplaced-widening-cast,readability-simplify-boolean-expr,modernize-use-auto)

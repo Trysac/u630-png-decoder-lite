@@ -10,7 +10,6 @@
 
 namespace png = trysac::png_decoder_lite::png;
 using png::ErrorCode;
-// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp,modernize-use-designated-initializers,misc-const-correctness,bugprone-unchecked-optional-access,bugprone-implicit-widening-of-multiplication-result)
 using support::Bytes;
 
 namespace {
@@ -21,6 +20,11 @@ support::Spec gray8(std::uint32_t width, std::uint32_t height, std::vector<std::
   spec.height = height;
   spec.samples = std::move(samples);
   return spec;
+}
+
+std::uint32_t random_seed() {
+  std::random_device device;
+  return device();
 }
 
 Bytes dynamic_abba() {
@@ -67,7 +71,9 @@ Bytes fixed_aaaa() {
 }  // namespace
 
 TEST_CASE("every colour type and bit depth is decoded", "[decode]") {
-  std::mt19937 rng(7);
+  const std::uint32_t seed = random_seed();
+  INFO("seed " << seed);
+  std::mt19937 rng(seed);
   for (const auto& combo : support::combos()) {
     INFO("colour type " << int{combo.color_type} << " depth " << int{combo.depth});
     support::Spec spec;
@@ -83,7 +89,7 @@ TEST_CASE("every colour type and bit depth is decoded", "[decode]") {
     CHECK(image.bit_depth == combo.depth);
     CHECK(image.color_type == combo.color_type);
     CHECK(image.pixels == support::expected_pixels(spec));
-    CHECK(png::to_rgba8(image).size() == 5U * 3U * 4U);
+    CHECK(png::to_rgba8(image).size() == std::size_t{60});
   }
 }
 
@@ -154,10 +160,16 @@ TEST_CASE("to_rgba8 converts every colour type", "[rgba]") {
 }
 
 TEST_CASE("all five filters are decoded", "[filters]") {
-  std::mt19937 rng(3);
+  const std::uint32_t seed = random_seed();
+  INFO("seed " << seed);
+  std::mt19937 rng(seed);
   for (int mode = -1; mode <= 4; ++mode) {
-    for (const support::Combo combo :
-         {support::Combo{2, 8}, support::Combo{0, 1}, support::Combo{6, 16}, support::Combo{4, 8}}) {
+    for (const support::Combo combo : {
+             support::Combo{.color_type = 2, .depth = 8},
+             support::Combo{.color_type = 0, .depth = 1},
+             support::Combo{.color_type = 6, .depth = 16},
+             support::Combo{.color_type = 4, .depth = 8},
+         }) {
       support::Spec spec;
       spec.width = 7;
       spec.height = 6;
@@ -172,10 +184,16 @@ TEST_CASE("all five filters are decoded", "[filters]") {
 }
 
 TEST_CASE("the seven Adam7 passes are decoded for 1x1 to 9x9", "[interlace]") {
-  std::mt19937 rng(11);
+  const std::uint32_t seed = random_seed();
+  INFO("seed " << seed);
+  std::mt19937 rng(seed);
   for (std::uint32_t w = 1; w <= 9; ++w) {
     for (std::uint32_t h = 1; h <= 9; ++h) {
-      for (const support::Combo combo : {support::Combo{2, 8}, support::Combo{0, 4}, support::Combo{4, 16}}) {
+      for (const support::Combo combo : {
+               support::Combo{.color_type = 2, .depth = 8},
+               support::Combo{.color_type = 0, .depth = 4},
+               support::Combo{.color_type = 4, .depth = 16},
+           }) {
         support::Spec spec;
         spec.width = w;
         spec.height = h;
@@ -230,16 +248,16 @@ TEST_CASE("inflate rejects bad streams", "[inflate]") {
 }
 
 TEST_CASE("checksums are verified", "[checksum]") {
-  support::Spec spec = gray8(2, 2, {1, 2, 3, 4});
+  const support::Spec spec = gray8(2, 2, {1, 2, 3, 4});
   const Bytes file = support::png_file(spec);
   SECTION("a changed header byte gives bad_crc") {
     Bytes bad = file;
-    bad[16] ^= 0x01U;
+    bad.at(16) ^= 0x01U;
     CHECK(support::error_of(bad) == ErrorCode::bad_crc);
   }
   SECTION("a changed IDAT byte gives bad_crc") {
     Bytes bad = file;
-    bad[file.size() - 12 - 4 - 1] ^= 0x01U;
+    bad.at(file.size() - 12 - 4 - 1) ^= 0x01U;
     CHECK(support::error_of(bad) == ErrorCode::bad_crc);
   }
   SECTION("a wrong Adler-32 with a valid CRC gives bad_checksum") {
@@ -266,7 +284,7 @@ TEST_CASE("zlib and size errors", "[zlib]") {
 
 TEST_CASE("tRNS gives transparency and gAMA is read", "[ancillary]") {
   SECTION("type 0") {
-    support::Spec spec = gray8(2, 1, {7, 9});
+    const support::Spec spec = gray8(2, 1, {7, 9});
     const auto image = support::decode_bytes(support::png_file(spec, {support::chunk("tRNS", Bytes{0, 7})}));
     const Bytes want{7, 7, 7, 0, 9, 9, 9, 255};
     CHECK(png::to_rgba8(image) == want);
@@ -290,21 +308,19 @@ TEST_CASE("tRNS gives transparency and gAMA is read", "[ancillary]") {
     auto mid = support::extra_chunks(spec);
     mid.push_back(support::chunk("tRNS", Bytes{0x80}));
     const auto rgba = png::to_rgba8(support::decode_bytes(support::png_file(spec, mid)));
-    CHECK(rgba[3] == 0x80);
-    CHECK(rgba[7] == 255);
+    CHECK(rgba.at(3) == 0x80);
+    CHECK(rgba.at(7) == 255);
   }
   SECTION("gAMA is stored and pixels are unchanged") {
-    support::Spec spec = gray8(2, 1, {7, 9});
+    const support::Spec spec = gray8(2, 1, {7, 9});
     Bytes gama;
     support::put32(gama, 45455);
     const auto with = support::decode_bytes(support::png_file(spec, {support::chunk("gAMA", gama)}));
     const auto without = support::decode_bytes(support::png_file(spec));
     REQUIRE(with.gamma.has_value());
-    CHECK(*with.gamma == Catch::Approx(0.45455));
+    CHECK(with.gamma.value_or(0.0) == Catch::Approx(0.45455));
     CHECK_FALSE(without.gamma.has_value());
     CHECK(with.pixels == without.pixels);
-    INFO("image.gamma");
-    CHECK(with.gamma.value_or(0.0) == Catch::Approx(0.45455));
   }
 }
 
@@ -322,7 +338,7 @@ TEST_CASE("limits are checked before memory is taken", "[limits]") {
   wide.width = 4000000000U;
   CHECK(support::error_of(support::assemble(support::ihdr_data(wide), {}, support::zlib_stored(Bytes{0}))) ==
         ErrorCode::too_large);
-  std::mt19937 rng(5);
+  std::mt19937 rng(random_seed());
   support::Spec small = gray8(3, 3, {});
   support::fill_samples(rng, small);
   const Bytes ok = support::png_file(small);
@@ -370,7 +386,7 @@ TEST_CASE("structural errors", "[errors]") {
     CHECK(support::error_of(Bytes{}) == ErrorCode::truncated);
     CHECK(support::error_of(Bytes{0x89, 'P', 'N'}) == ErrorCode::truncated);
     Bytes bad = good;
-    bad[0] = 0x88;
+    bad.at(0) = 0x88;
     CHECK(support::error_of(bad) == ErrorCode::bad_signature);
     CHECK(support::error_of(Bytes{0x00}) == ErrorCode::bad_signature);
   }
@@ -409,23 +425,21 @@ TEST_CASE("structural errors", "[errors]") {
   }
   SECTION("invalid header values") {
     Bytes h = support::ihdr_data(spec);
-    h[8] = 3;
+    h.at(8) = 3;
     CHECK(support::error_of(support::assemble(h, {}, payload)) == ErrorCode::bad_header);
     h = support::ihdr_data(spec);
-    h[9] = 1;
+    h.at(9) = 1;
     CHECK(support::error_of(support::assemble(h, {}, payload)) == ErrorCode::bad_header);
     h = support::ihdr_data(spec);
-    h[3] = 0;
-    h[7] = 1;
-    h[0] = h[1] = h[2] = 0;
-    h[4] = h[5] = h[6] = 0;
-    h[7] = 0;
+    for (std::size_t i = 0; i < 8; ++i) {
+      h.at(i) = 0;
+    }
     CHECK(support::error_of(support::assemble(h, {}, payload)) == ErrorCode::bad_header);
     h = support::ihdr_data(spec);
-    h[10] = 1;
+    h.at(10) = 1;
     CHECK(support::error_of(support::assemble(h, {}, payload)) == ErrorCode::bad_header);
     h = support::ihdr_data(spec);
-    h[12] = 2;
+    h.at(12) = 2;
     CHECK(support::error_of(support::assemble(h, {}, payload)) == ErrorCode::bad_header);
     support::Spec wide;
     wide.width = 0x80000000U;
@@ -481,4 +495,3 @@ TEST_CASE("error codes have stable names", "[errors]") {
   CHECK(std::string(e.what()) == "bad_crc: detail");
   CHECK(e.code() == ErrorCode::bad_crc);
 }
-// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp,modernize-use-designated-initializers,misc-const-correctness,bugprone-unchecked-optional-access,bugprone-implicit-widening-of-multiplication-result)

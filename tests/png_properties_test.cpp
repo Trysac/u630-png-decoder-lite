@@ -10,7 +10,6 @@
 
 namespace png = trysac::png_decoder_lite::png;
 using support::Bytes;
-// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,readability-math-missing-parentheses,bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
 
 namespace {
 
@@ -24,7 +23,8 @@ bool decodes(const Bytes& bytes) {
 }
 
 support::Spec sample_spec() {
-  std::mt19937 rng(99);
+  std::random_device device;
+  std::mt19937 rng(device());
   support::Spec spec;
   spec.width = 6;
   spec.height = 5;
@@ -41,12 +41,12 @@ TEST_CASE("encode_decode", "[property]") {
   const unsigned seed = GENERATE(take(100, random(0U, 1000000U)));
   std::mt19937 rng(seed);
   const auto& combos = support::combos();
-  const support::Combo combo = combos[rng() % combos.size()];
+  const support::Combo combo = combos.at(rng() % combos.size());
   support::Spec spec;
   spec.color_type = combo.color_type;
   spec.depth = combo.depth;
-  spec.width = 1 + rng() % 12;
-  spec.height = 1 + rng() % 12;
+  spec.width = 1 + (rng() % 12);
+  spec.height = 1 + (rng() % 12);
   spec.interlace = (rng() % 2) == 1;
   support::fill_samples(rng, spec);
   const int mode = static_cast<int>(rng() % 6) - 1;
@@ -72,7 +72,7 @@ TEST_CASE("hostile_input", "[hostile]") {
     for (std::size_t i = 0; i < file.size(); ++i) {
       for (const std::uint8_t mask : {0x01, 0x80, 0xFF}) {
         Bytes bad = file;
-        bad[i] ^= mask;
+        bad.at(i) ^= mask;
         static_cast<void>(decodes(bad));
       }
     }
@@ -83,7 +83,7 @@ TEST_CASE("hostile_input", "[hostile]") {
     for (std::size_t i = 0; i < payload.size(); ++i) {
       for (const std::uint8_t mask : {0x01, 0x80, 0xFF}) {
         Bytes bad = payload;
-        bad[i] ^= mask;
+        bad.at(i) ^= mask;
         static_cast<void>(decodes(support::assemble(support::ihdr_data(spec), {}, bad)));
       }
     }
@@ -95,10 +95,9 @@ TEST_CASE("hostile_input", "[hostile]") {
     for (std::size_t i = 0; i < header.size(); ++i) {
       for (const std::uint8_t mask : {0x01, 0x80, 0xFF}) {
         Bytes bad = header;
-        bad[i] ^= mask;
+        bad.at(i) ^= mask;
         static_cast<void>(decodes(support::assemble(bad, {}, payload)));
       }
     }
   }
 }
-// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,readability-math-missing-parentheses,bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
