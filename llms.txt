@@ -1,0 +1,16 @@
+# png-decoder-lite
+
+> PNG decoder without dependencies, with its own inflate, all colour types, interlace and strict limits for hostile files C++20 library `png-decoder-lite`, namespace `trysac::png_decoder_lite`, CMake target
+> `trysac::png_decoder_lite`, MIT licensed, standard library only.
+
+## Docs
+
+- [README](README.md): problem, install, usage example
+- [AGENTS](AGENTS.md): commands, folder map, conventions, limits
+- [Architecture](docs/ARCHITECTURE.md): shape of the library and its public API
+- [Testing](docs/TESTING.md): how to run and extend the tests
+
+## Optional
+
+- [Stack](docs/STACK.md): tools used and discarded
+- [Changelog](CHANGELOG.md): release history
